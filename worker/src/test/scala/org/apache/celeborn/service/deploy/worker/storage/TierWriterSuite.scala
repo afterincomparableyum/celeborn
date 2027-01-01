@@ -1130,6 +1130,11 @@ class TierWriterSuite extends AnyFunSuite with BeforeAndAfterAll with BeforeAndA
 
   override def afterAll(): Unit = {
     dfsFlusher.stop()
+    // The next suite in this JVM would get this memory manager instead of one with its settings.
+    if (MemoryManager.instance() != null) {
+      MemoryManager.instance().close()
+      MemoryManager.reset()
+    }
     super.afterAll()
   }
 
