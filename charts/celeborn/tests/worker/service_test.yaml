@@ -48,29 +48,11 @@ tests:
           path: spec.type
           value: NodePort
 
-  - it: Should not publish not-ready addresses by default
-    asserts:
-      - notExists:
-          path: spec.publishNotReadyAddresses
-
-  - it: Should publish not-ready addresses when the worker drain is enabled
-    set:
-      worker:
-        drain:
-          enabled: true
+  - it: Should publish not-ready addresses on the headless service
     asserts:
       - equal:
-          path: spec.publishNotReadyAddresses
-          value: true
-
-  - it: Should publish not-ready addresses when a worker readiness probe is set
-    set:
-      worker:
-        readinessProbe:
-          httpGet:
-            path: /healthz
-            port: metrics
-    asserts:
+          path: spec.clusterIP
+          value: None
       - equal:
           path: spec.publishNotReadyAddresses
           value: true

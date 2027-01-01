@@ -132,12 +132,17 @@ celeborn-worker-0.celeborn-worker-svc.default.svc.cluster.local`
 
 After a restart, the StatefulSet Pod IP changes but the DNS name remains, this is important for rolling upgrade.
 
-When bind address is not set explicitly, Celeborn worker is going to find the first non-loopback address to bind. By default,
-it uses IP address both for address binding and registering, that causes the Master and Client use the IP address to access the
-Worker, it's problematic after Worker restart as explained above, especially when Graceful Shutdown is enabled.
+When bind address is not set explicitly, Celeborn worker is going to find the first non-loopback address to bind. The chart sets
+`celeborn.network.bind.preferIpAddress` to `false`, so a Worker registers with its DNS name, and the Master and Client can still
+access it after a restart. Without the chart the default is `true`, and a Worker registers with its IP address.
 
-You may want to set `celeborn.network.bind.preferIpAddress=false` to address such issue. Note that, depends on your Kubernetes
-network infrastructure, this may cause pressure on DNS service or other network issues compared with using IP address directly.
+Masters, Workers and Clients must all be able to resolve these DNS names. Set `celeborn.network.bind.preferIpAddress` to `true`
+if they cannot, for example when Clients run outside the Kubernetes cluster. Note that, depends on your Kubernetes network
+infrastructure, DNS names may cause pressure on DNS service or other network issues compared with using IP address directly.
+
+With `worker.hostNetwork: true` the name comes from a reverse lookup of the node IP, so it is the node's name or another name of
+that IP, and Clients may not be able to resolve it. Set `celeborn.network.bind.preferIpAddress` to `true` in that case. The node
+IP stays the same as long as the pod restarts on the same node.
 
 ### 6. Build Celeborn Client
 
@@ -153,3 +158,36 @@ in [Kubernetes DNS for Service And Pods](https://kubernetes.io/docs/concepts/ser
 
 > Notice: You should ensure that Spark/Flink/MapReduce can find the Celeborn Master/Worker via IP or the Kubernetes DNS mentioned
 > above
+
+## Graceful Restart of Workers
+
+With graceful shutdown a Worker saves the state of its shuffle files when it stops and serves the files again after the
+restart, see [Rolling upgrade](upgrading.md#rolling-upgrade). On Kubernetes this needs the following settings in `values.yaml`:
+
+```yaml
+celeborn:
+  celeborn.worker.graceful.shutdown.enabled: true
+
+worker:
+  terminationGracePeriodSeconds: 720
+  recovery:
+    enabled: true
+```
+
+* Stable address - Keep `celeborn.network.bind.preferIpAddress: false`, the default of the chart. The pod gets a new IP, but
+  Clients find the Worker by its DNS name, see [Access Celeborn Service](#5-access-celeborn-service). Clients can use the old IP
+  until their DNS cache expires, so give them enough retries.
+* Fixed ports and recover path - `worker.recovery.enabled` fixes the ports of the Worker, which are also part of its address, and
+  puts `celeborn.worker.graceful.shutdown.recoverPath` on a volume of the Worker. See
+  [Keeping a worker's identity across a restart](https://github.com/apache/celeborn/blob/main/charts/celeborn/README.md#keeping-a-workers-identity-across-a-restart)
+  in the README of the chart.
+* Grace period - Kubernetes kills the pod after `worker.terminationGracePeriodSeconds`, which is 30 seconds in the chart. A
+  graceful shutdown can take up to `celeborn.worker.graceful.shutdown.timeout`, `600s` by default. This includes moving files in
+  memory to local disk or DFS, for up to `celeborn.worker.graceful.shutdown.memoryFlush.timeout`, `120s` by default. Set the
+  grace period above the whole timeout. With `worker.drain.enabled` it must be longer, see the link below.
+* Storage that survives the pod - The volumes of the recover path and of `celeborn.worker.storage.dirs` must outlive the pod. A
+  `hostPath` volume only works if the pod restarts on the same node. An `emptyDir` volume does not work.
+
+If the storage does not outlive the pod, or to remove a Worker for good, drain the Worker instead. See
+[Draining a worker before it is removed](https://github.com/apache/celeborn/blob/main/charts/celeborn/README.md#draining-a-worker-before-it-is-removed)
+in the README of the chart.

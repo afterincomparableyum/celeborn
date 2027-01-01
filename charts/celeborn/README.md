@@ -196,7 +196,9 @@ This needs three things:
 - `rbac.create: true`. The chart adds `get` on `statefulsets/scale` to the role when the
   drain is enabled; the hook reads the count with the pod's own service account.
 - `celeborn.worker.graceful.shutdown.enabled: true`, so the non-scale-in path actually
-  persists state and recovers on restart.
+  persists state and recovers on restart. A worker with this setting does not start unless its
+  ports are fixed, which `worker.recovery.enabled: true` does - see
+  [Keeping a worker's identity across a restart](#keeping-a-workers-identity-across-a-restart).
 - `worker.terminationGracePeriodSeconds` above `celeborn.worker.decommission.forceExitTimeout`.
   This is an upper bound, not a wait: a graceful shutdown still finishes in
   `celeborn.worker.graceful.shutdown.timeout`, so a long grace period does not slow rollouts
@@ -209,9 +211,9 @@ drain, so the chart refuses to render `worker.drain` together with either settin
 `celeborn`. It can only see what is set there: enabling TLS or authentication some other way,
 such as an extra config file, still bypasses the drain.
 
-A terminating pod is dropped from its headless service straight away, so a draining worker
-would stop resolving the moment the drain starts, and clients still fetching from it would fail
-with `UnknownHostException`. With the drain enabled the worker service therefore sets
+By default a terminating pod is dropped from its headless service straight away, so a draining
+worker would stop resolving the moment the drain starts, and clients still fetching from it would
+fail with `UnknownHostException`. The worker service therefore sets
 `publishNotReadyAddresses: true`, keeping the worker's DNS record until the pod is gone.
 
 It is off by default. Turn it on alongside `worker.autoscaling`, or leave it off and treat
@@ -277,6 +279,9 @@ worker:
   drain:
     enabled: true
     alwaysDecommission: true
+  # Graceful shutdown needs fixed ports, or the worker does not start.
+  recovery:
+    enabled: true
   volumes:
     - name: celeborn-data
       emptyDir: {}
@@ -374,11 +379,11 @@ Things to keep in mind:
   [When the worker's storage does not outlive the pod](#when-the-workers-storage-does-not-outlive-the-pod).
 - Fixed ports are per pod, so with `worker.hostNetwork: true` two workers cannot share a node.
   The default `worker.affinity` already keeps them apart.
-- The host is the other half of a worker's identity. With the default
-  `celeborn.network.bind.preferIpAddress: true` a worker registers by its pod IP, which changes
-  when the pod is recreated; see the
-  [Celeborn on Kubernetes](https://celeborn.apache.org/docs/latest/deploy_on_k8s/) documentation
-  for registering by host name instead.
+- The host is the other half of a worker's identity. The chart sets
+  `celeborn.network.bind.preferIpAddress: false`, so a worker registers by its DNS name, which
+  stays the same when the pod is recreated. With `true` it registers by its pod IP, which changes.
+  See [Access Celeborn Service](../../docs/deploy_on_k8s.md#5-access-celeborn-service) for when
+  clients cannot use the DNS names.
 - Clients retry fetches while a worker restarts. Raise
   `celeborn.client.fetch.maxRetriesForEachReplica` and `celeborn.data.io.retryWait` on the
   client side to cover how long a worker restart takes in your cluster.
@@ -748,10 +753,10 @@ The master headless service always sets `publishNotReadyAddresses: true`. This i
 required rather than cosmetic: a headless service only publishes the per-pod DNS record of a pod
 once it is ready, and both the startup wait and `celeborn.master.endpoints` address masters by
 those per-pod names, so a ready-gated master would withhold the very record its peers wait for.
-The worker service sets it whenever `worker.startupProbe` or `worker.readinessProbe` is set, to
-keep DNS and endpoints behaving as they did before readiness was gated, so that a worker
-recovering from deregistration stays addressable. It also sets it when `worker.drain` is enabled -
-see [Draining a worker before it is removed](#draining-a-worker-before-it-is-removed).
+The worker service always sets it too, because workers register with the master by their DNS names
+(`celeborn.network.bind.preferIpAddress: false`). A worker must resolve as soon as it registers,
+which can be before its pod is ready, and while it shuts down, when clients still commit and fetch
+data - see [Draining a worker before it is removed](#draining-a-worker-before-it-is-removed).
 
 ## ADLS Gen2 storage
 

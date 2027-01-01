@@ -64,6 +64,13 @@ license: |
   Workers. Newer Workers return the chunks of a DFS file when a stream is opened, and their
   `celeborn.shuffle.chunk.size` sets the chunk size. Both are `8m` by default.
 
+- Since 1.0.0, the Helm chart sets `celeborn.network.bind.preferIpAddress` to `false`, so Masters and Workers use their DNS
+  names instead of their pod IPs. Clients must be able to resolve these names. If they cannot, for example when they run outside
+  the Kubernetes cluster, or if you use `worker.hostNetwork`, set it to `true` under `celeborn` in your values before you upgrade.
+  The upgrade restarts all Masters and Workers, and Workers come back with a new address, so running applications can lose the
+  shuffle files written before it. The `instance` label of the metrics also changes from the IP to the DNS name. See
+  [Deploy Celeborn on Kubernetes](./deploy_on_k8s.md#5-access-celeborn-service).
+
 # Upgrading from 0.6 to 0.7
 
 - Since 0.7.0, Celeborn removed `ReleaseSlots`.

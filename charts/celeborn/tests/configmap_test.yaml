@@ -881,6 +881,24 @@ tests:
           path: data["celeborn-defaults.conf"]
           pattern: "(?m)^\\s*celeborn\\.worker\\.fetch\\.port="
 
+  - it: Should use DNS names instead of IP addresses by default
+    asserts:
+      - matchRegex:
+          path: data["celeborn-defaults.conf"]
+          pattern: '(?m)^\s*celeborn\.network\.bind\.preferIpAddress=false$'
+
+  - it: Should use IP addresses when celeborn.network.bind.preferIpAddress is set to true
+    set:
+      celeborn:
+        celeborn.network.bind.preferIpAddress: true
+    asserts:
+      - matchRegex:
+          path: data["celeborn-defaults.conf"]
+          pattern: '(?m)^\s*celeborn\.network\.bind\.preferIpAddress=true$'
+      - notMatchRegex:
+          path: data["celeborn-defaults.conf"]
+          pattern: 'celeborn\.network\.bind\.preferIpAddress=false'
+
   - it: Should not ship the worker drain script as default
     asserts:
       - notExists:

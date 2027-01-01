@@ -81,6 +81,10 @@ celeborn:
   # ============================================================================
   # Network
   # ============================================================================
+  # Use DNS names, not pod IPs. A restarted pod gets a new IP but keeps its DNS name, so clients
+  # can still find the files of a restarted worker. Set it to `true` if clients cannot resolve
+  # the DNS names, or with `worker.hostNetwork`. See docs/deploy_on_k8s.md.
+  celeborn.network.bind.preferIpAddress: false
   celeborn.rpc.io.serverThreads: 64
   celeborn.rpc.io.numConnectionsPerPeer: 2
   celeborn.rpc.io.clientThreads: 64
