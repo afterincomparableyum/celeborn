@@ -471,6 +471,11 @@ class MemoryTierWriter(
       fileInfo.setBuffer(null)
       MemoryManager.instance.releaseMemoryFileStorage(numBytes)
       MemoryManager.instance.incrementDiskBuffer(numBytes)
+      if (committed && file.fileInfo.isReduceFileMeta) {
+        // Clients can open the new file once the memory file is unregistered. Without the last
+        // chunk offset they would miss the end of the file.
+        file.metaHandler.afterClose()
+      }
       storageManager.unregisterMemoryPartitionWriterAndFileInfo(fileInfo, shuffleKey, filename)
       storageManager.evictedFileCount.incrementAndGet
       if (file.isInstanceOf[LocalTierWriter]) {

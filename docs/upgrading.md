@@ -56,8 +56,12 @@ During this process, worker will wait all allocated partition's in this worker t
 within a timeout of `celeborn.worker.graceful.shutdown.checkSlotsFinished.timeout`, which default value is `480s`.
 Then worker will wait for partition sorter finish all sort task within a timeout of
 `celeborn.worker.graceful.shutdown.partitionSorter.shutdownTimeout`, which default value is `120s`.
+Then worker will move the files in memory to local disk or DFS within a timeout of
+`celeborn.worker.graceful.shutdown.memoryFlush.timeout`, which default value is `120s`.
+Files that are not moved in time are lost, and their shuffle data is computed again.
 The whole graceful shutdown process should be finished within a timeout of
-`celeborn.worker.graceful.shutdown.timeout`, which default value is `600s`.
+`celeborn.worker.graceful.shutdown.timeout`, which default value is `600s`. Increase it if the worker
+stores files in memory and may need the full time of each step.
 
 **Allocated partition do hard split and Pre-commit hard split partition**
 
@@ -81,6 +85,7 @@ then the worker side allocated partitions can be committed in a very short time.
 | celeborn.worker.graceful.shutdown.enabled                         | true  |
 | celeborn.worker.graceful.shutdown.checkSlotsFinished.timeout      | 480s  |
 | celeborn.worker.graceful.shutdown.partitionSorter.shutdownTimeout | 120s  |
+| celeborn.worker.graceful.shutdown.memoryFlush.timeout             | 120s  |
 | celeborn.worker.graceful.shutdown.timeout                         | 600s  |
 | celeborn.worker.fetch.port                                        | 9092  |
 

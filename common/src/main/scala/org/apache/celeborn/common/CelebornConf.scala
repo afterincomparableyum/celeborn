@@ -1426,6 +1426,8 @@ class CelebornConf(loadDefaults: Boolean) extends Cloneable with Logging with Se
   def workerGracefulShutdownPartitionSorterCloseAwaitTimeMs: Long =
     get(WORKER_PARTITION_SORTER_SHUTDOWN_TIMEOUT)
   def workerGracefulShutdownFlusherShutdownTimeoutMs: Long = get(WORKER_FLUSHER_SHUTDOWN_TIMEOUT)
+  def workerGracefulShutdownMemoryFlushTimeoutMs: Long =
+    get(WORKER_GRACEFUL_SHUTDOWN_MEMORY_FLUSH_TIMEOUT)
   def workerGracefulShutdownSaveCommittedFileInfoInterval: Long =
     get(WORKER_GRACEFUL_SHUTDOWN_SAVE_COMMITTED_FILEINFO_INTERVAL)
   def workerGracefulShutdownSaveCommittedFileInfoSync: Boolean =
@@ -4763,6 +4765,15 @@ object CelebornConf extends Logging {
       .doc("The wait time of waiting for sorting partition files" +
         " during worker graceful shutdown.")
       .version("0.2.0")
+      .timeConf(TimeUnit.MILLISECONDS)
+      .createWithDefaultString("120s")
+
+  val WORKER_GRACEFUL_SHUTDOWN_MEMORY_FLUSH_TIMEOUT: ConfigEntry[Long] =
+    buildConf("celeborn.worker.graceful.shutdown.memoryFlush.timeout")
+      .categories("worker")
+      .doc("The wait time of moving the files in memory to local disk or DFS during worker " +
+        "graceful shutdown. Files that are not moved in time are lost.")
+      .version("1.0.0")
       .timeConf(TimeUnit.MILLISECONDS)
       .createWithDefaultString("120s")
 

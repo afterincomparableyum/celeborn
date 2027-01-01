@@ -502,9 +502,43 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
     }
   }
 
+  /**
+   * Moves the files in memory to local disk or DFS. Creating a file on DFS takes several requests,
+   * so files are moved in parallel. Files that are not moved in time are given up.
+   */
   def saveAllMemoryStorageFileInfosToDB(): Unit = {
-    for (writer <- memoryWriters.asScala) {
-      Utils.tryLogNonFatalError(writer._2.evict(false))
+    val writers = memoryWriters.asScala.toMap
+    if (writers.isEmpty) return
+    val startTime = System.nanoTime()
+    val timeout = conf.workerGracefulShutdownMemoryFlushTimeoutMs
+    val remaining = JavaUtils.newConcurrentHashMap[PartitionDataWriter, java.lang.Long]()
+    writers.foreach { case (fileInfo, writer) => remaining.put(writer, fileInfo.getFileLength) }
+    // It is the same work as committing files: flush, close and wait for the storage.
+    val pool = ThreadUtils.newDaemonFixedThreadPool(
+      math.min(writers.size, conf.workerCommitThreads),
+      "worker-memory-file-saver")
+    writers.values.foreach { writer =>
+      pool.submit(new Runnable {
+        override def run(): Unit = Utils.tryLogNonFatalError {
+          writer.evict(false)
+          // A file that was never committed is not served after the restart.
+          if (writer.isClosed) remaining.remove(writer)
+        }
+      })
+    }
+    pool.shutdown()
+    try pool.awaitTermination(timeout, MILLISECONDS)
+    finally pool.shutdownNow()
+    val costs = Utils.msDurationToString(NANOSECONDS.toMillis(System.nanoTime() - startTime))
+    val notMoved = remaining.values().asScala.map(_.longValue()).toList
+    if (notMoved.isEmpty) {
+      logInfo(s"Moved ${writers.size} files from memory to local disk or DFS, costs $costs.")
+    } else {
+      logWarning(s"Moved ${writers.size - notMoved.size} of ${writers.size} files from memory to " +
+        s"local disk or DFS, costs $costs. ${notMoved.size} files " +
+        s"(${Utils.bytesToString(notMoved.sum)}) were not moved, and are lost if their " +
+        "applications are still running. " +
+        s"The timeout is ${Utils.msDurationToString(timeout)}.")
     }
   }
 
@@ -1286,6 +1320,12 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
   }
 
   def close(exitKind: Int): Unit = {
+    val graceful = exitKind == CelebornExitKind.WORKER_GRACEFUL_SHUTDOWN
+    if (graceful) {
+      // Files in memory can move to DFS, so this goes before closing its clients. Closing a client
+      // can block on a write that DFS does not answer, and by then the file infos are saved.
+      saveFileInfosAndCloseDB()
+    }
     if (hadoopFs != null) {
       hadoopFs.asScala.foreach {
         case (storageType, fs) =>
@@ -1299,25 +1339,12 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
           }
       }
     }
-    if (db != null) {
-      if (exitKind == CelebornExitKind.WORKER_GRACEFUL_SHUTDOWN) {
-        try {
-          saveAllMemoryStorageFileInfosToDB()
-          saveAllCommittedFileInfosToDB()
-          db.close()
-        } catch {
-          case exception: Exception =>
-            logError("Store recover data to DB failed.", exception)
-        }
-      } else {
-        if (db != null) {
-          db.close()
-          new File(conf.workerGracefulShutdownRecoverPath, RECOVERY_FILE_NAME).delete()
-        }
-      }
+    if (!graceful && db != null) {
+      db.close()
+      new File(conf.workerGracefulShutdownRecoverPath, RECOVERY_FILE_NAME).delete()
     }
     if (CollectionUtils.isNotEmpty(diskOperators)) {
-      if (exitKind != CelebornExitKind.WORKER_GRACEFUL_SHUTDOWN) {
+      if (!graceful) {
         cleanupExpiredShuffleKey(shuffleKeySet(), false)
       }
       ThreadUtils.parmap(
@@ -1339,6 +1366,19 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
 
     if (s3MultipartUploadHandlerSharedState != null)
       s3MultipartUploadHandlerSharedState.close()
+  }
+
+  private def saveFileInfosAndCloseDB(): Unit = {
+    if (db != null) {
+      try {
+        saveAllMemoryStorageFileInfosToDB()
+        saveAllCommittedFileInfosToDB()
+        db.close()
+      } catch {
+        case exception: Exception =>
+          logError("Store recover data to DB failed.", exception)
+      }
+    }
   }
 
   private def flushFileWriters(): Unit = {
