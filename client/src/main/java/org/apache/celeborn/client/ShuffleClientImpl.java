@@ -983,7 +983,7 @@ public class ShuffleClientImpl extends ShuffleClient {
           response.newLocs().entrySet()) {
         int partitionId = entry.getKey();
         StatusCode statusCode = entry.getValue()._1();
-        if (entry.getValue()._2() != null) {
+        if (entry.getValue()._2()) {
           PartitionLocation oldLoc = oldLocMap.get(partitionId);
           if (oldLoc != null) {
             // Currently, revive only check if main location available, here won't remove peer loc.

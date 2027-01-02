@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 
+import scala.Tuple3;
 import scala.reflect.ClassTag;
 import scala.reflect.ClassTag$;
 
@@ -89,6 +90,7 @@ import org.apache.celeborn.common.protocol.PbReadReducerPartitionEnd;
 import org.apache.celeborn.common.protocol.PbReadReducerPartitionEndResponse;
 import org.apache.celeborn.common.protocol.ReviveRequest;
 import org.apache.celeborn.common.protocol.TransportModuleConstants;
+import org.apache.celeborn.common.protocol.message.ControlMessages.ChangeLocationResponse;
 import org.apache.celeborn.common.protocol.message.ControlMessages.GetReducerFileGroupResponse$;
 import org.apache.celeborn.common.protocol.message.ControlMessages.RegisterShuffleResponse$;
 import org.apache.celeborn.common.protocol.message.StatusCode;
@@ -380,6 +382,93 @@ public class ShuffleClientSuiteJ {
     shuffleClient.reducePartitionMap.put(TEST_SHUFFLE_ID, new ConcurrentHashMap<>());
     shuffleClient.addAndGetReviveRequests(TEST_SHUFFLE_ID, 0, 0, batches, StatusCode.HARD_SPLIT);
     assertEquals(Collections.singleton(1), secondBatchMapIds.get(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void testReviveKeepsUnavailableWorkerExcluded() throws Exception {
+    pushToFailedWorkerAfterRevive(false);
+    verify(client, never()).pushData(any(), anyLong(), any());
+  }
+
+  @Test
+  public void testReviveStopsExcludingAvailableWorker() throws Exception {
+    pushToFailedWorkerAfterRevive(true);
+    verify(client, times(1)).pushData(any(), anyLong(), any());
+  }
+
+  /**
+   * Excludes the worker of {@link #primaryLocation}, revives that partition on another worker, and
+   * then pushes to a second partition that is still on the excluded worker.
+   */
+  private void pushToFailedWorkerAfterRevive(boolean oldAvailable) throws Exception {
+    CelebornConf conf =
+        new CelebornConf()
+            .set(CelebornConf.CLIENT_PUSH_EXCLUDE_WORKER_ON_FAILURE_ENABLED().key(), "true");
+    setupEnv(conf, CompressionCodec.NONE, StatusCode.SUCCESS, false);
+    int otherPartitionId = TEST_REDUCRE_ID + 1;
+    PartitionLocation otherLocation =
+        new PartitionLocation(
+            otherPartitionId,
+            0,
+            primaryLocation.getHost(),
+            PRIMARY_RPC_PORT,
+            PRIMARY_PUSH_PORT,
+            PRIMARY_FETCH_PORT,
+            PRIMARY_REPLICATE_PORT,
+            PartitionLocation.Mode.PRIMARY);
+    PartitionLocation revivedLocation =
+        new PartitionLocation(
+            TEST_REDUCRE_ID,
+            primaryLocation.getEpoch() + 1,
+            "otherhost",
+            PRIMARY_RPC_PORT,
+            PRIMARY_PUSH_PORT,
+            PRIMARY_FETCH_PORT,
+            PRIMARY_REPLICATE_PORT,
+            PartitionLocation.Mode.PRIMARY);
+    ConcurrentHashMap<Integer, PartitionLocation> locations = new ConcurrentHashMap<>();
+    locations.put(TEST_REDUCRE_ID, primaryLocation);
+    locations.put(otherPartitionId, otherLocation);
+    shuffleClient.reducePartitionMap.put(TEST_SHUFFLE_ID, locations);
+    when(clientFactory.createClient(
+            otherLocation.getHost(), otherLocation.getPushPort(), otherPartitionId))
+        .thenAnswer(t -> client);
+    when(endpointRef.askSync(any(), any(), any()))
+        .thenAnswer(
+            t ->
+                new ChangeLocationResponse(
+                    Collections.emptyList(),
+                    Collections.singletonMap(
+                        TEST_REDUCRE_ID,
+                        new Tuple3<>(StatusCode.SUCCESS, oldAvailable, revivedLocation)),
+                    SerdeVersion.V1));
+
+    StatusCode cause = StatusCode.PUSH_DATA_CREATE_CONNECTION_FAIL_PRIMARY;
+    shuffleClient.excludeWorkerByCause(cause, primaryLocation);
+    shuffleClient.reviveBatch(
+        TEST_SHUFFLE_ID,
+        Collections.singleton(TEST_MAP_ID),
+        Collections.singletonList(
+            new ReviveRequest(
+                TEST_SHUFFLE_ID,
+                TEST_MAP_ID,
+                TEST_ATTEMPT_ID,
+                TEST_REDUCRE_ID,
+                primaryLocation.getEpoch(),
+                primaryLocation,
+                cause)));
+    assertSame(revivedLocation, locations.get(TEST_REDUCRE_ID));
+
+    shuffleClient.pushData(
+        TEST_SHUFFLE_ID,
+        TEST_MAP_ID,
+        TEST_ATTEMPT_ID,
+        otherPartitionId,
+        TEST_BUF1,
+        0,
+        TEST_BUF1.length,
+        1,
+        2);
   }
 
   private CelebornConf retryIntegrationTestConf() {
