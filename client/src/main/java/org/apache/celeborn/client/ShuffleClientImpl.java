@@ -1034,6 +1034,15 @@ public class ShuffleClientImpl extends ShuffleClient {
     default void updateLatestPartition(PartitionLocation latest) {}
   }
 
+  /**
+   * The size to report for data that is not sent because Celeborn already has the output of this
+   * map. Spark takes a reported size of 0 as an empty partition and may never read it. The size is
+   * before compression, so it can be larger than what the first attempt reported.
+   */
+  private int skippedPushSize(int length) {
+    return BATCH_HEADER_SIZE + length;
+  }
+
   public int pushOrMergeData(
       int shuffleId,
       int mapId,
@@ -1061,7 +1070,7 @@ public class ShuffleClientImpl extends ShuffleClient {
       if (pushState != null) {
         pushState.cleanup();
       }
-      return 0;
+      return skippedPushSize(length);
     }
     // register shuffle if not registered
     final ConcurrentHashMap<Integer, PartitionLocation> map =
@@ -1095,7 +1104,7 @@ public class ShuffleClientImpl extends ShuffleClient {
       if (pushState != null) {
         pushState.cleanup();
       }
-      return 0;
+      return skippedPushSize(length);
     }
 
     final PartitionLocation loc = map.get(partitionId);

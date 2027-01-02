@@ -239,7 +239,8 @@ public abstract class ShuffleClient {
    * @param length length of data to be pushed
    * @param numMappers the number map tasks in the shuffle
    * @param numPartitions the number of partitions in the shuffle
-   * @return bytes pushed
+   * @return bytes pushed, or the size before compression if the map has already ended and the data
+   *     is not sent. Never 0, because engines take 0 as an empty partition
    * @throws IOException
    */
   public int pushDataWithCRC(
@@ -275,7 +276,8 @@ public abstract class ShuffleClient {
    * @param length length of data to be pushed
    * @param numMappers the number map tasks in the shuffle
    * @param numPartitions the number of partitions in the shuffle
-   * @return bytes pushed
+   * @return bytes pushed, or the size before compression if the map has already ended and the data
+   *     is not sent. Never 0, because engines take 0 as an empty partition
    * @throws IOException
    */
   public abstract int pushData(
@@ -318,7 +320,8 @@ public abstract class ShuffleClient {
    * @param length length of data to be merged
    * @param numMappers the number map tasks in the shuffle
    * @param numPartitions the number of partitions in the shuffle
-   * @return bytes merged
+   * @return bytes merged, or the size before compression if the map has already ended and the data
+   *     is not sent. Never 0, because engines take 0 as an empty partition
    * @throws IOException
    */
   public int mergeDataWithCRC(
@@ -354,7 +357,8 @@ public abstract class ShuffleClient {
    * @param length length of data to be merged
    * @param numMappers the number map tasks in the shuffle
    * @param numPartitions the number of partitions in the shuffle
-   * @return bytes merged
+   * @return bytes merged, or the size before compression if the map has already ended and the data
+   *     is not sent. Never 0, because engines take 0 as an empty partition
    * @throws IOException
    */
   public abstract int mergeData(

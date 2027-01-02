@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 
+import scala.Tuple3;
 import scala.reflect.ClassTag;
 import scala.reflect.ClassTag$;
 
@@ -89,6 +90,7 @@ import org.apache.celeborn.common.protocol.PbReadReducerPartitionEnd;
 import org.apache.celeborn.common.protocol.PbReadReducerPartitionEndResponse;
 import org.apache.celeborn.common.protocol.ReviveRequest;
 import org.apache.celeborn.common.protocol.TransportModuleConstants;
+import org.apache.celeborn.common.protocol.message.ControlMessages.ChangeLocationResponse;
 import org.apache.celeborn.common.protocol.message.ControlMessages.GetReducerFileGroupResponse$;
 import org.apache.celeborn.common.protocol.message.ControlMessages.RegisterShuffleResponse$;
 import org.apache.celeborn.common.protocol.message.StatusCode;
@@ -501,6 +503,64 @@ public class ShuffleClientSuiteJ {
         assertEquals(compressedTotalSize + BATCH_HEADER_SIZE, largeMergeSize);
       }
     }
+  }
+
+  @Test
+  public void testSkippedPushOfEndedMapIsNotReportedAsEmpty() throws Exception {
+    for (boolean merge : new boolean[] {false, true}) {
+      setupEnv(CompressionCodec.NONE);
+      shuffleClient
+          .mapperEndMap
+          .computeIfAbsent(TEST_SHUFFLE_ID, id -> ConcurrentHashMap.newKeySet())
+          .add(TEST_MAP_ID);
+
+      assertEquals(TEST_BUF1.length + BATCH_HEADER_SIZE, pushOrMergeTestData(merge));
+    }
+    verify(client, never()).pushData(any(), anyLong(), any());
+    verify(client, never()).pushMergedData(any(), anyLong(), any());
+  }
+
+  @Test
+  public void testSkippedPushOfEndedStageIsNotReportedAsEmpty() throws Exception {
+    for (boolean merge : new boolean[] {false, true}) {
+      setupEnv(CompressionCodec.NONE);
+      // A rerun on another executor gets no locations and only learns from revive that the stage
+      // has ended.
+      when(endpointRef.askSync(any(), any(), any(Integer.class), any(Long.class), any()))
+          .thenAnswer(
+              t ->
+                  RegisterShuffleResponse$.MODULE$.apply(
+                      StatusCode.SUCCESS, new PartitionLocation[0], SerdeVersion.V1));
+      when(endpointRef.askSync(any(), any(), any()))
+          .thenAnswer(
+              t ->
+                  new ChangeLocationResponse(
+                      Collections.emptyList(),
+                      Collections.singletonMap(
+                          TEST_REDUCRE_ID,
+                          new Tuple3<>(StatusCode.STAGE_ENDED, false, (PartitionLocation) null)),
+                      SerdeVersion.V1));
+
+      assertEquals(TEST_BUF1.length + BATCH_HEADER_SIZE, pushOrMergeTestData(merge));
+      assertTrue(shuffleClient.isStageEnded(TEST_SHUFFLE_ID));
+    }
+    verify(client, never()).pushData(any(), anyLong(), any());
+    verify(client, never()).pushMergedData(any(), anyLong(), any());
+  }
+
+  private int pushOrMergeTestData(boolean merge) throws IOException {
+    return shuffleClient.pushOrMergeData(
+        TEST_SHUFFLE_ID,
+        TEST_MAP_ID,
+        TEST_ATTEMPT_ID,
+        TEST_REDUCRE_ID,
+        TEST_BUF1,
+        0,
+        TEST_BUF1.length,
+        1,
+        1,
+        !merge,
+        false);
   }
 
   @Test
