@@ -28,6 +28,9 @@ public final class ChunkFetchFailure extends ResponseMessage {
   public final StreamChunkSlice streamChunkSlice;
   public final String errorString;
 
+  /** Part of the error if the worker does not know the stream. Clients look for it. */
+  public static final String STREAM_NOT_REGISTERED = "is not registered with worker";
+
   public ChunkFetchFailure(StreamChunkSlice streamChunkSlice, String errorString) {
     this.streamChunkSlice = streamChunkSlice;
     this.errorString = errorString;

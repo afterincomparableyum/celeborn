@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import io.netty.buffer.Unpooled;
@@ -45,6 +46,7 @@ import org.apache.celeborn.client.ShuffleClient;
 import org.apache.celeborn.common.CelebornConf;
 import org.apache.celeborn.common.exception.CelebornIOException;
 import org.apache.celeborn.common.network.buffer.NettyManagedBuffer;
+import org.apache.celeborn.common.network.client.ChunkFetchFailureException;
 import org.apache.celeborn.common.network.client.ChunkReceivedCallback;
 import org.apache.celeborn.common.network.client.TransportClient;
 import org.apache.celeborn.common.network.client.TransportClientFactory;
@@ -246,15 +248,51 @@ public class RelocatedFileReadSuiteJ {
     assertEquals(Arrays.asList(1L, 2L), closed);
   }
 
-  /** Stream 1 fails after its first two chunks. Stream 2 has chunks at these offsets. */
+  @Test(timeout = 60000)
+  public void testLostStreamIsOpenedAgainWithoutWaiting() throws Exception {
+    conf.set("celeborn.data.io.retryWait", "1h");
+    answers.add(PbStreamHandler.newBuilder().setStreamId(1).setNumChunks(3).build());
+    answers.add(PbStreamHandler.newBuilder().setStreamId(2).setNumChunks(3).build());
+    failLastChunkOfFirstStream(
+        new ChunkFetchFailureException("Stream 1 is not registered with worker."),
+        0,
+        2 * BATCH_LENGTH,
+        4 * BATCH_LENGTH,
+        6 * BATCH_LENGTH);
+    assertEquals(allBatches(), read(location(StorageInfo.Type.SSD, ""), null));
+    assertEquals(2, opened.size());
+  }
+
+  @Test
+  public void testOtherFailuresWaitBeforeTheNextTry() throws Exception {
+    conf.set("celeborn.data.io.retryWait", "1s");
+    answers.add(PbStreamHandler.newBuilder().setStreamId(1).setNumChunks(3).build());
+    answers.add(PbStreamHandler.newBuilder().setStreamId(2).setNumChunks(3).build());
+    failLastChunkOfFirstStream(
+        new ChunkFetchFailureException("Worker is too busy."),
+        0,
+        2 * BATCH_LENGTH,
+        4 * BATCH_LENGTH,
+        6 * BATCH_LENGTH);
+    long start = System.nanoTime();
+    assertEquals(allBatches(), read(location(StorageInfo.Type.SSD, ""), null));
+    assertTrue(System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(1));
+    assertEquals(2, opened.size());
+  }
+
   private void failLastChunkOfFirstStream(int... offsets) {
+    failLastChunkOfFirstStream(new IOException("The file is gone"), offsets);
+  }
+
+  /** Stream 1 fails after its first two chunks. Stream 2 has chunks at these offsets. */
+  private void failLastChunkOfFirstStream(IOException failure, int... offsets) {
     doAnswer(
             invocation -> {
               long stream = invocation.getArgument(0);
               int chunk = invocation.getArgument(1);
               ChunkReceivedCallback callback = invocation.getArgument(3);
               if (stream == 1 && chunk == 2) {
-                callback.onFailure(chunk, new IOException("The file is gone"));
+                callback.onFailure(chunk, failure);
                 return null;
               }
               int start = stream == 1 ? OFFSETS.get(chunk).intValue() : offsets[chunk];

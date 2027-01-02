@@ -595,8 +595,9 @@ class FetchHandler(
 
     val streamState = chunkStreamManager.getStreamState(streamChunkSlice.streamId)
     if (streamState == null) {
-      val message = s"Stream ${streamChunkSlice.streamId} is not registered with worker. " +
-        "This can happen if the worker was restarted recently."
+      val message =
+        s"Stream ${streamChunkSlice.streamId} ${ChunkFetchFailure.STREAM_NOT_REGISTERED}. " +
+          "This can happen if the worker was restarted recently."
       logError(message)
       // The storage type is unknown for an unregistered stream, so skip storage-specific metrics.
       client.getChannel.writeAndFlush(new ChunkFetchFailure(streamChunkSlice, message))

@@ -44,8 +44,10 @@ import org.apache.celeborn.client.security.CryptoHandler;
 import org.apache.celeborn.common.CelebornConf;
 import org.apache.celeborn.common.CommitMetadata;
 import org.apache.celeborn.common.exception.CelebornIOException;
+import org.apache.celeborn.common.network.client.ChunkFetchFailureException;
 import org.apache.celeborn.common.network.client.TransportClient;
 import org.apache.celeborn.common.network.client.TransportClientFactory;
+import org.apache.celeborn.common.network.protocol.ChunkFetchFailure;
 import org.apache.celeborn.common.network.protocol.TransportMessage;
 import org.apache.celeborn.common.protocol.*;
 import org.apache.celeborn.common.unsafe.Platform;
@@ -492,6 +494,12 @@ public abstract class CelebornInputStream extends InputStream {
           || ExceptionUtils.findInterruptedException(throwable) != null;
     }
 
+    /** Whether the worker answered that it does not know the stream, so it has restarted. */
+    private static boolean isStreamLost(Exception e) {
+      return e.getCause() instanceof ChunkFetchFailureException
+          && e.getCause().getMessage().contains(ChunkFetchFailure.STREAM_NOT_REGISTERED);
+    }
+
     private static IOException interruptedIOException(Exception exception) {
       Thread.currentThread().interrupt();
       return ExceptionUtils.wrapThrowableToIOException(exception);
@@ -668,7 +676,11 @@ public abstract class CelebornInputStream extends InputStream {
                   fetchChunkMaxRetry,
                   currentReader.getLocation(),
                   e);
-              Uninterruptibles.sleepUninterruptibly(retryWaitMs, TimeUnit.MILLISECONDS);
+              // A task can have many streams open when a worker restarts. They all fail once the
+              // worker is back, so waiting for each of them would add up.
+              if (!isStreamLost(e)) {
+                Uninterruptibles.sleepUninterruptibly(retryWaitMs, TimeUnit.MILLISECONDS);
+              }
               // When reading from the same host again, it is possible to skip already read data
               // chunks,
               // improving read performance during retries.
